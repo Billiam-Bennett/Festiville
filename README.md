@@ -37,6 +37,8 @@ This is the start of the real game: a 3D festival you can walk around in the bro
 | `client/controls.js` | WASD/arrows + Shift to run on desktop; touch joystick on phones (push to the edge to run). |
 | `client/multiplayer.js` | Connects to the server, predicts your movement, draws other players smoothly. |
 | `client/character.js` | Loads a character model, gives each player a copy, blends Idle / Walk / Run by how fast they move (feet planted, leaning into turns), and plays emotes over the top. |
+| `client/avatar.js` + `avatar-geometry.js` | Builds a "Build your own" character from its parts: refits clothes to the body, layers them, tucks hair under hats, and swaps in simpler copies with distance. |
+| `client/sound.js` | The one mute and volume for all music: DJ sets on the stages and PA systems at camps. |
 | `client/motion.js` | The maths of moving: measuring each walk/run clip's stride, blending by speed, leaning into turns, golf cart steering and body roll. |
 | `client/cast.js` | Loads characters on demand and swaps them in when ready. |
 | `shared/characters.js` | **The cast list**: every pickable character, free or premium. |
@@ -529,7 +531,7 @@ MakeHuman characters are free to use in games, including commercial ones (its bu
 
 Quest givers can wear any character too: set `look` on each giver in `shared/quests-data.js`.
 
-**Performance:** each character is only downloaded when someone picks it or is standing near you in it, and everyone using the same character shares one copy. A few dozen realistic players is fine even on phones; for big crowds, the plan is lower-detail versions far from the camera (Milestone 3).
+**Performance:** each character is only downloaded when someone picks it or is standing near you in it, and everyone using the same character shares one copy. Built characters ("Build your own") also get simpler with distance: full detail up close, lighter copies from 14 m, one plain mesh from 34 m, and nothing past 95 m (`LOD` in `client/avatar.js`), so big crowds stay smooth. `npm run bench` measures it with 50, 100 and 200 characters.
 
 ## How it works (the short version)
 
