@@ -1,19 +1,31 @@
 // Player camps in the Campground: where a spot may go, and where the things in it stand.
 // Shared so the server enforces it and the browser can show "you can claim here" before asking.
 //
-// A camp: { id, owner, x, z, plot, items } — x/z is the CENTER of the spot (meters), plot is an id
-// from shared/economy.js (10×10, 10×20, 20×20), items are the camp items set up there.
+// A camp: { id, owner, x, z, plot, items, music } — x/z is the CENTER of the spot (meters), plot is an
+// id from shared/economy.js (10×10, 10×20, 20×20), items are the camp items set up there, and music
+// is what its PA system plays (MUSIC_STYLES below).
 import { TYPES } from "./layout.js";
 import { inside } from "./venue.js";
 import { plotById, campItemById } from "./economy.js";
 
 export const GAP = 0.6;   // meters kept clear between spots and around tents/trees
 
+// What a camp's PA system can play (client/camp-music.js makes the music; nothing is downloaded).
+// The camp's owner picks one in the Camp tab; everyone near the camp hears it.
+export const MUSIC_STYLES = [
+  { id: "house",  name: "House",   bpm: 124 },
+  { id: "hiphop", name: "Hip-hop", bpm: 90 },
+  { id: "reggae", name: "Reggae",  bpm: 76 },
+  { id: "chill",  name: "Chill",   bpm: 84 },
+];
+export const DEFAULT_MUSIC = "house";
+export const musicById = (id) => MUSIC_STYLES.find((m) => m.id === id) ?? null;
+
 // Ground areas that count as campground: the "Campground" area (id "camp" or any area labelled camp…).
 export const campAreas = (items) => items.filter((i) => i.type === "area" && (i.id === "camp" || /camp/i.test(i.label ?? "")));
 
 // Things in the layout a camp can't sit on top of.
-const BLOCKING = new Set(["stage", "stall", "arch", "table", "tent", "tree", "npc", "spot", "lamp"]);
+const BLOCKING = new Set(["stage", "stall", "arch", "table", "tent", "tree", "npc", "spot", "lamp", "path", "water", "bridge", "wheel", "forest", "art", "stop", "carpark"]);
 
 // Axis-aligned box around a (possibly rotated) layout item.
 function boxOf(item) {
@@ -23,6 +35,12 @@ function boxOf(item) {
   const hd = (Math.abs(w * Math.sin(a)) + Math.abs(d * Math.cos(a))) / 2;
   return { x0: item.x - hw, x1: item.x + hw, z0: item.z - hd, z1: item.z + hd };
 }
+// Boxes around everything in the layout you can't stand inside (stalls, stages, tents, trees, …),
+// grown by `pad` meters. Used for camp spots here and for scavenger hunt tokens (server/hunt.js).
+export const blockingBoxes = (items, pad = 0) => items.filter((i) => BLOCKING.has(i.type) && TYPES[i.type]).map((i) => {
+  const b = boxOf(i);
+  return { x0: b.x0 - pad, x1: b.x1 + pad, z0: b.z0 - pad, z1: b.z1 + pad, type: i.type };
+});
 const overlaps = (a, b, gap = 0) => a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.z0 < b.z1 + gap && b.z0 < a.z1 + gap;
 export const plotBox = (x, z, plot) => ({ x0: x - plot.w / 2, x1: x + plot.w / 2, z0: z - plot.d / 2, z1: z + plot.d / 2 });
 
@@ -62,7 +80,8 @@ export function campSlots(plotId) {
 export const groundCapacity = (plotId) => Math.max(0, campSlots(plotId).length - 1);
 
 // Clean a requested set of items to set up: owned ones only, one per group, ground items within
-// capacity (in the order asked). Edge items (lights, flags, signs…) don't use space.
+// capacity (in the order asked). Edge items (lights, flags, signs…) don't use space. Items that sit
+// on another one (a flag on the tent, a pot over the fire pit) are dropped if that one isn't set up.
 export function cleanCampItems(requested, owned, plotId) {
   const list = Array.isArray(requested) ? requested : [];
   const out = [], groups = new Set();
@@ -72,8 +91,33 @@ export function cleanCampItems(requested, owned, plotId) {
     const item = campItemById(id);
     if (!item || !owned.includes(id) || out.includes(id)) continue;
     if (item.group) { if (groups.has(item.group)) continue; groups.add(item.group); }
-    else if (item.place === "ground") { if (ground >= cap) continue; ground++; }
+    if (item.place === "ground" && item.group !== "tent") { if (ground >= cap) { if (item.group) groups.delete(item.group); continue; } ground++; }
     out.push(id);
+  }
+  const has = (what) => out.some((id) => id === what || campItemById(id).group === what);
+  return out.filter((id) => { const on = campItemById(id).on; return !on || has(on); });
+}
+
+// What's solid in a camp (shared/sim.js): the tent and each ground item, as circles where they stand.
+// The grass of the spot itself stays walkable, so friends can come and sit at your camp.
+// A parked golf cart: just in front of the camp, beside the owner's stake.
+export function parkedCartSpot(camp) {
+  const plot = plotById(camp.plot);
+  return plot ? { x: camp.x + plot.w / 2 - 1.1, z: camp.z + plot.d / 2 + 1.4 } : null;
+}
+
+// cart: is the owner's golf cart parked there right now (not while they're driving it).
+export function campSolids(camp, { cart = !!camp.cart } = {}) {
+  const slots = campSlots(camp.plot);
+  const out = [];
+  const park = cart ? parkedCartSpot(camp) : null;
+  if (park) out.push({ x: park.x, z: park.z, r: 0.9 });
+  let next = 1;
+  for (const id of camp.items ?? []) {
+    const item = campItemById(id);
+    if (item?.place !== "ground") continue;
+    const s = item.group === "tent" ? slots[0] : slots[next++];
+    if (s) out.push({ x: camp.x + s.x, z: camp.z + s.z, r: item.group === "tent" ? 1.0 : 0.55 });
   }
   return out;
 }

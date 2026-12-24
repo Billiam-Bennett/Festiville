@@ -42,7 +42,8 @@ export function createCast(THREE, { placeholder }) {
     root.userData.look = lookById(p.look)?.id ?? DEFAULT_LOOK;
     root.userData.recipe = recipe;
     root.userData.setTag = (name, sub) => { tag = [name, sub]; inner.userData.setTag?.(name, sub); };
-    root.userData.animate = (...args) => { emoteArgs = args; inner.userData.animate?.(...args); };
+    root.userData.seat = null;   // set by rides (client/rides-ui.js); the character inside does the sitting
+    root.userData.animate = (...args) => { emoteArgs = args; inner.userData.seat = root.userData.seat; inner.userData.animate?.(...args); };
     root.userData.dispose = () => { root.userData.disposed = true; inner.userData.dispose?.(); };
     const swap = (next) => {
       if (!next || root.userData.disposed) return;
@@ -66,5 +67,8 @@ export function createCast(THREE, { placeholder }) {
   // Are the part files for this body installed? (The look builder says so when they aren't.)
   const partsReady = (body) => parts.hasBody(body);
 
-  return { make, load, partsReady, characters: CHARACTERS };
+  // Once per frame before rendering: distance detail, culling and animation pacing for built characters.
+  const update = (camera, scene) => parts.update(camera, scene);
+
+  return { make, load, partsReady, update, characters: CHARACTERS };
 }

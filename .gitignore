@@ -7,3 +7,5 @@ festiville-data-*.tar.gz
 *.log
 # Downloaded animation packs used by scripts/parts-anims.mjs
 .cache/
+# Python leftovers from scripts/make-parts.py
+__pycache__/

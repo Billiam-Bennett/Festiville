@@ -33,8 +33,9 @@ async function signIn(i) {
   const username = `lt_${String(i).padStart(4, "0")}`;
   const password = `loadtest-password-${i * 7919}`;
   const post = (path) => fetch(`${api}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
-  let r = await post("login");
-  if (r.status === 401) r = await post("signup");
+  // Sign up first: a failed login counts as a wrong password, and a crowd of those from one address gets locked out.
+  let r = await post("signup");
+  if (r.status === 409) r = await post("login");   // here from an earlier run
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(r.status === 429 ? "429 rate-limited (start the server with FV_SIGNUPS_PER_HOUR=100000)" : `${r.status} ${body.error ?? ""}`);
   return body.token;
@@ -54,6 +55,7 @@ async function startBot(i) {
       bot.sent.delete(seq);
     }
   });
+  room.onMessage("*", () => {});   // chat, camps, …: received like a real player's browser would, but not shown
   room.onLeave(() => { bot.gone = true; });
   // Walk around like a person: mostly forward, turning now and then, sometimes standing still.
   bot.walk = setInterval(() => {
