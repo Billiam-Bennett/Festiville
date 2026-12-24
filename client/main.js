@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { buildFestival } from "./world.js";
+import { setupGraphics } from "./graphics.js";
 import { createControls } from "./controls.js";
 import { connectMultiplayer, defaultAvatar } from "./multiplayer.js";
 import { createCast } from "./cast.js";
@@ -16,6 +17,9 @@ import { createLookBuilder, createPreview } from "./look-builder.js";
 import { setupCamps } from "./camps.js";
 import { setupShop } from "./shop-ui.js";
 import { setupHunt } from "./hunt-ui.js";
+import { setupDj } from "./dj-ui.js";
+import { setupRides } from "./rides-ui.js";
+import { createSound } from "./sound.js";
 import { UNLOCK_PRICES } from "../shared/economy.js";
 import { createCameraRig } from "./camera.js";
 import { applyLayout } from "../shared/venue.js";
@@ -44,41 +48,36 @@ renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 400);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 1000);   // far enough to see the whole (bigger) festival from the Ferris wheel
 camera.position.set(0, 30, 60);
 camera.lookAt(0, 0, 0);
-const { stalls } = buildFestival(THREE, scene);
+const festival = buildFestival(THREE, scene);   // { stalls, stageSigns, wheel, update }
+const { stalls } = festival;
 const rig = createCameraRig(THREE, camera, renderer.domElement, scene);
+const graphics = setupGraphics(THREE, { renderer, scene, camera, festival });   // shadows + glow on computers, lighter on phones
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  graphics.resize(innerWidth, innerHeight);
 });
 
 const controls = createControls($("joystick"));
 
-// --- Sound: PA systems at camps play music (client/camp-music.js) ---
-// The listener rides on the camera. Browsers only allow sound after a tap or key press, so the audio
-// is resumed when you join (and on any later tap). The 🔊 button by the map mutes it; we remember that.
+// --- Sound: DJ sets on the stages (client/dj-ui.js) and PA systems at camps (client/camp-music.js) ---
+// One mute and one volume for both: client/sound.js. Camp music plays through a listener that rides on the
+// camera. Browsers only allow sound after a tap or key press, so it's resumed when you join (and on any later tap).
+const sound = createSound();
 const listener = new THREE.AudioListener();
 camera.add(listener);
-let soundOn = true;
-try { soundOn = localStorage.getItem("fv-sound") !== "off"; } catch {}
-const resumeAudio = () => { if (soundOn && !document.hidden && listener.context.state !== "running") listener.context.resume().catch(() => {}); };
+const resumeAudio = () => { if (sound.level > 0 && !document.hidden && listener.context.state !== "running") listener.context.resume().catch(() => {}); };
 function applySound() {
-  listener.setMasterVolume(soundOn ? 1 : 0);
-  camps?.sound?.setEnabled(soundOn);
-  $("sound-btn").textContent = soundOn ? "🔊" : "🔇";
-  $("sound-btn").setAttribute("aria-pressed", String(!soundOn));
-  $("sound-btn").setAttribute("aria-label", soundOn ? "Mute camp music" : "Unmute camp music");
-}
-$("sound-btn").onclick = () => {
-  soundOn = !soundOn;
-  try { localStorage.setItem("fv-sound", soundOn ? "on" : "off"); } catch {}
+  listener.setMasterVolume(sound.level);
+  camps?.sound?.setEnabled(sound.level > 0);
   resumeAudio();
-  applySound();
-};
+}
+sound.onChange(applySound);
 addEventListener("pointerdown", resumeAudio);
 // A hidden tab goes quiet (and costs nothing); it picks up again when you come back.
 document.addEventListener("visibilitychange", () => { if (document.hidden) listener.context.suspend().catch(() => {}); else resumeAudio(); });
@@ -269,9 +268,11 @@ let moderation = null;
 let camps = null;
 let shop = null;
 let hunt = null;
+let dj = null;      // stage music and the 🎧 panel (client/dj-ui.js)
+let rides = null;   // Ferris wheel, golf cart, shuttle (client/rides-ui.js)
 let removedText = "";   // why staff removed you, if they did
 // Add ?debug to the URL to poke at the game from the browser console (window.__gs).
-if (params.has("debug")) window.__gs = { THREE, scene, camera, listener, get mp() { return mp; }, get camps() { return camps; }, get hunt() { return hunt; } };
+if (params.has("debug")) window.__gs = { THREE, scene, camera, listener, get mp() { return mp; }, get camps() { return camps; }, get hunt() { return hunt; }, get dj() { return dj; }, get rides() { return rides; }, get me() { return me; }, rig, sound, cast };
 
 // --- Change your look mid-game (the 👕 button) ---
 let lkIndex = 0, lkChosen = new Set(), lkMode = "classic";
@@ -393,6 +394,8 @@ $("join-form").addEventListener("submit", async (e) => {
     setupReports({ mp, quests, isStaff: moderation.isStaff });
     hunt = setupHunt({ THREE, scene, mp, toast: quests.toast });
     shop = setupShop({ mp, toast: quests.toast, account, camps, me: () => mp.room.state.players.get(mp.room.sessionId) });
+    dj = setupDj({ mp, me: () => mp.room.state.players.get(mp.room.sessionId), toast: quests.toast, account, festival, sound });
+    rides = setupRides({ THREE, scene, mp, rig, festival, getInput: controls.getInput, toast: quests.toast, camps, hasCart: shop.hasCart });
     emotes?.dispose();
     emotes = setupEmotes({ mp, button: $("dance") });
     const gotRecipe = mp.room.state.players.get(mp.room.sessionId)?.recipe ?? "";
@@ -416,6 +419,7 @@ $("join-form").addEventListener("submit", async (e) => {
     $("hud").hidden = false;
     $("dance").hidden = false;
     $("looks-btn").hidden = false;
+    sound.show();
   } catch (err) {
     console.error(err);
     if (me) scene.remove(me);
@@ -469,6 +473,8 @@ renderer.setAnimationLoop(() => {
 
   if (mp && me) {
     mp.update(dt);
+    rides?.update(dt);   // right after movement: riders sit in their gondolas, drivers in their carts; turns the wheel
+    dj?.update(dt);
     quests?.update(dt);
     venue?.update(dt);
     chat?.update(dt);
@@ -488,8 +494,10 @@ renderer.setAnimationLoop(() => {
     camera.position.set(Math.sin(t) * 4.2, 1.9, Math.cos(t) * 4.2);
     camera.lookAt(Math.cos(t) * shift, wide ? 1.05 : 0.15, -Math.sin(t) * shift);
     preview?.userData.animate?.(dt, 0, "dance");
+    festival.update(clock.elapsedTime);   // the Ferris wheel turns behind the join screen too
   }
-  cast.update(camera, scene);   // crowd level of detail / culling (client/avatar.js)
-  renderer.render(scene, camera);
+  cast.update(camera, scene);   // crowd level of detail / culling (client/avatar.js), before anything is drawn
+  graphics.update(dt, mp && me ? me.position : camera.position);
+  graphics.render();
 });
 

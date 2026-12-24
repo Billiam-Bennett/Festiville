@@ -1103,6 +1103,8 @@ vFvHide = ((fvMask.x & fvWorn.x) | (fvMask.y & fvWorn.y) | (fvMask.z & fvWorn.z)
 
   // ---------- Crowds ----------
 
+  const holds = (o, target) => { for (let n = target; n; n = n.parent) if (n === o) return true; return false; };
+
   function track(root, st, lodable) {
     st.root = root;
     st.lodable = lodable;
@@ -1110,7 +1112,9 @@ vFvHide = ((fvMask.x & fvWorn.x) | (fvMask.y & fvWorn.y) | (fvMask.z & fvWorn.z)
     st.acc = 0;
     st.stride = 1;
     st.args = [];
-    st.extras = root.children.filter((c) => c !== st.model);   // name tag, contact shadow, accessories
+    // Everything on the avatar besides the character: name tag, contact shadow, accessories. The character
+    // itself hangs in a group of its own, so it can lean into turns (client/character.js).
+    st.extras = root.children.filter((c) => !holds(c, st.model));
     const animate = root.userData.animate;
     if (animate) root.userData.animate = (dt, ...rest) => {
       st.acc += dt;
@@ -1199,7 +1203,8 @@ vFvHide = ((fvMask.x & fvWorn.x) | (fvMask.y & fvWorn.y) | (fvMask.z & fvWorn.z)
       const d = camPos.distanceTo(sphere.center) * scale;
       const shown = d < LOD.cull;
       st.root.visible = shown;
-      for (const e of st.extras) e.visible = d < LOD.tags;
+      const seated = !!st.root.userData.seat;   // in a gondola or a golf cart: no shadow on the ground at their feet
+      for (const e of st.extras) e.visible = d < LOD.tags && !(seated && e.userData.contactShadow);
       const inView = shown && frustum.intersectsSphere(sphere);
       // Detail level, with a little hysteresis so players at the boundary don't flicker between levels.
       let level = 0;

@@ -7,8 +7,10 @@ import { AccountStore } from "../server/accounts.js";
 import { huntDay, huntSpots, describePlace, collectToken, foundToday, secondsToNextHunt } from "../server/hunt.js";
 import { HUNT, STARTING_CREDITS } from "../shared/economy.js";
 import { applyLayout, FENCE, LAYOUT } from "../shared/venue.js";
-import { defaultLayout } from "../shared/layout.js";
+import { defaultLayout, SPAWN } from "../shared/layout.js";
 import { blockingBoxes } from "../shared/camps.js";
+import { blockedAt, WALK_LIMIT } from "../shared/sim.js";
+import { GIVERS } from "../shared/quests-data.js";
 
 applyLayout(defaultLayout());
 
@@ -35,18 +37,53 @@ test("tokens are inside the fence, clear of stalls/tents/trees, spread out, with
       assert.ok(Math.abs(s.x) < FENCE - 7 && Math.abs(s.z) < FENCE - 7, `${day} token ${s.i} inside the fence`);
       assert.ok(!blocks.some((b) => s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1), `${day} token ${s.i} is inside a ${blocks.find((b) => s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1)?.type}`);
       assert.ok(typeof s.hint === "string" && s.hint.length > 5, `${day} hint`);
-      assert.ok(Math.hypot(s.x, s.z) >= 16, `${day} token ${s.i} is where players spawn`);
+      assert.ok(Math.hypot(s.x - SPAWN.x, s.z - SPAWN.z) >= 16, `${day} token ${s.i} is where players spawn`);
       for (const t of spots) if (t !== s) assert.ok(Math.hypot(s.x - t.x, s.z - t.z) >= 25, `${day} tokens ${s.i} and ${t.i} too close`);
     }
   }
 });
 
+// A flood fill from the spawn point over a 1 m grid, with the real collision (shared/sim.js).
+test("every token can be walked to from the gate: not across the river, not walled in", () => {
+  const N = Math.floor(WALK_LIMIT), W = 2 * N + 1, seen = new Uint8Array(W * W);
+  const at = (x, z) => (z + N) * W + (x + N);
+  const queue = [[SPAWN.x, SPAWN.z]];
+  seen[at(SPAWN.x, SPAWN.z)] = 1;
+  for (let q = 0; q < queue.length; q++) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const x = queue[q][0] + dx, z = queue[q][1] + dz;
+    if (Math.abs(x) > N || Math.abs(z) > N || seen[at(x, z)] || blockedAt(x, z)) continue;
+    seen[at(x, z)] = 1;
+    queue.push([x, z]);
+  }
+  for (let d = 0; d < 60; d++) {
+    const day = huntDay(Date.UTC(2026, 11, 1) + d * 86400_000);
+    for (const s of huntSpots(day)) {
+      const near = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => [Math.floor(s.x) + a, Math.floor(s.z) + b]);
+      assert.ok(near.some(([x, z]) => Math.hypot(x - s.x, z - s.z) < HUNT.range && seen[at(x, z)]), `${day} token ${s.i} at ${s.x}, ${s.z} can't be reached`);
+    }
+  }
+});
+
 test("hints point at real places", () => {
-  assert.match(describePlace(0, 65), /Campground/);
-  assert.match(describePlace(-14, -46), /south-west of the Main Stage/);
-  assert.match(describePlace(12, -44), /Right by Dex/);                 // quest givers are landmarks too
-  assert.match(describePlace(0, 94), /north of the main gate/);
-  assert.match(describePlace(-80, -80), /fence, north-west side/);
+  const find = (type, label) => LAYOUT.items.find((i) => i.type === type && i.label === label);
+  const court = find("area", "Food Court"), main = find("stage", "Main Stage"), field = find("area", "Main Field"), grove = find("area", "The Grove");
+  assert.equal(describePlace(court.x, court.z), "Somewhere around the Food Court");
+  assert.match(describePlace(main.x - 14, main.z + 14, LAYOUT.items, [], []), /south-west of the Main Stage/);
+  assert.match(describePlace(GIVERS[0].x + 1, GIVERS[0].z + 1, LAYOUT.items.filter((i) => i.type !== "area")), new RegExp(`Right by ${GIVERS[0].name}`));   // quest givers are landmarks too
+  assert.match(describePlace(0, FENCE - 5, [], [], []), /north of the main gate/);
+  assert.match(describePlace(-FENCE + 10, -FENCE + 10, [], [], []), /fence, north-west side/);
+  // A whole section is too big to be a hint by itself: it says which part.
+  const only = (a) => [a];
+  assert.equal(describePlace(field.x + field.w * 0.4, field.z - field.d * 0.4, only(field), [], []), "In the north-east of the Main Field");
+  assert.equal(describePlace(grove.x, grove.z, only(grove), [], []), "In the middle of The Grove");
+});
+
+test("a month of hints: none of them just names a whole section, and none says \"the The\"", () => {
+  for (let d = 0; d < 30; d++) for (const s of huntSpots(huntDay(Date.UTC(2027, 0, 1) + d * 86400_000))) {
+    assert.doesNotMatch(s.hint, /the the/i, s.hint);
+    const big = LAYOUT.items.find((i) => i.type === "area" && i.label && Math.max(i.w, i.d) > 72 && new RegExp(`around (the )?${i.label}$`).test(s.hint));
+    assert.ok(!big, s.hint);
+  }
 });
 
 test("collecting: must be close, once per token per day, bonus for all of them", async () => {

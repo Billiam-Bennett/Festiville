@@ -1,6 +1,8 @@
 // The daily scavenger hunt (server/hunt.js): today's tokens glow around the grounds, the "🔍 Hunt"
 // counter sits in the top bar, and tapping it lists where to look. Walking over a token picks it up;
 // the server checks you're really there and pays the credits.
+import { glowing } from "./graphics.js";
+
 const $ = (id) => document.getElementById(id);
 
 export function setupHunt({ THREE, scene, mp, toast }) {
@@ -13,7 +15,7 @@ export function setupHunt({ THREE, scene, mp, toast }) {
 
   // Shared materials and shapes: a gold coin with a soft beam so you can spot it from across the field.
   const coinGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.07, 28);
-  const coinMat = new THREE.MeshStandardMaterial({ color: "#ffd36b", emissive: "#e0a93f", emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.3 });
+  const coinMat = glowing(new THREE.MeshStandardMaterial({ color: "#ffd36b", emissive: "#e0a93f", emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.3 }));
   const starMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
   const beamGeo = new THREE.CylinderGeometry(0.22, 0.22, 9, 10, 1, true);
   const beamMat = new THREE.MeshBasicMaterial({ color: "#ffd36b", transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
